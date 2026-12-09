@@ -9,13 +9,13 @@ A status line for [Claude Code](https://claude.com/claude-code) (terminal or the
 
 | Segment | Meaning |
 |---|---|
-| `█████░░░░░ 58%` | Context-window usage for the current conversation (green → yellow at 70% → red at 90%) |
+| `█████░░░░░ 58% · 232K/400K` | Context used by the current conversation, as a percent of the auto-compact window, with tokens beside it (green → yellow at 60% → red at 80%; Claude Code compacts near 92%) |
 | `$4.12` | Estimated API-equivalent cost of the session |
 | `⏱️ 42m 10s` | Session duration |
 | `5h:34% ↻ 4:00pm` | Your account's **5-hour rolling usage limit**, with local reset time |
 | `wk:91% ↻ Fri 7:00am` | Your **weekly usage limit**, with reset day and time |
 
-The limit meters use the same yellow-at-70% / red-at-90% thresholds. Why it matters: subagent-heavy work (agent teams, background workflows, deep research) burns account limits fast while barely moving the visible context bar — these two meters are how you find out *before* the "you've hit your limit" message.
+The limit meters turn yellow at 70% and red at 90%. Why it matters: subagent-heavy work (agent teams, background workflows, deep research) burns account limits fast while barely moving the visible context bar — these two meters are how you find out *before* the "you've hit your limit" message.
 
 ## Install
 

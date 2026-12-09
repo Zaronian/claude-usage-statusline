@@ -29,10 +29,26 @@ DURATION_MS=$(echo "$input" | jq -r '.cost.total_duration_ms // 0')
 
 CYAN='\033[36m'; GREEN='\033[32m'; YELLOW='\033[33m'; RED='\033[31m'; DIM='\033[2m'; RESET='\033[0m'
 
-# Pick bar color based on context usage
-if [ "$PCT" -ge 90 ]; then BAR_COLOR="$RED"
-elif [ "$PCT" -ge 70 ]; then BAR_COLOR="$YELLOW"
+# Pick bar color based on context usage. PCT is a percent of the auto-compact
+# window (Claude Code >= 2.1.336), and compaction runs near 92%, so warn earlier
+# than the limit meters do.
+if [ "$PCT" -ge 80 ]; then BAR_COLOR="$RED"
+elif [ "$PCT" -ge 60 ]; then BAR_COLOR="$YELLOW"
 else BAR_COLOR="$GREEN"; fi
+
+# Tokens beside the percent, e.g. "206K/400K". The window is not in the JSON, so
+# derive it from tokens and percent (rounded to 50K); skip it below 10%, where
+# the rounding is too coarse to trust.
+CTX_TOK=$(echo "$input" | jq -r '(.context_window.current_usage // {}) | ((.input_tokens // 0) + (.cache_creation_input_tokens // 0) + (.cache_read_input_tokens // 0))' 2>/dev/null)
+CTX_TXT=""
+case "$CTX_TOK" in ''|*[!0-9]*) CTX_TOK=0 ;; esac
+if [ "$CTX_TOK" -gt 0 ]; then
+  CTX_TXT=" · $(( (CTX_TOK + 500) / 1000 ))K"
+  if [ "$PCT" -ge 10 ]; then
+    WIN_K=$(( ( (CTX_TOK * 100 / PCT) + 25000 ) / 50000 * 50 ))
+    [ "$WIN_K" -gt 0 ] && CTX_TXT="${CTX_TXT}/${WIN_K}K"
+  fi
+fi
 
 FILLED=$((PCT / 10)); EMPTY=$((10 - FILLED))
 BAR=$(printf "%${FILLED}s" | tr ' ' '█')$(printf "%${EMPTY}s" | tr ' ' '░')
@@ -79,4 +95,4 @@ git -C "$DIR" rev-parse --git-dir > /dev/null 2>&1 && BRANCH=" | 🌿 $(git -C "
 
 echo -e "${CYAN}[$MODEL]${RESET} 📁 ${DIR##*/}$BRANCH"
 COST_FMT=$(printf '$%.2f' "$COST")
-echo -e "${BAR_COLOR}${BAR}${RESET} ${PCT}% | ${YELLOW}${COST_FMT}${RESET} | ⏱️ ${MINS}m ${SECS}s${LIMITS}"
+echo -e "${BAR_COLOR}${BAR}${RESET} ${PCT}%${CTX_TXT} | ${YELLOW}${COST_FMT}${RESET} | ⏱️ ${MINS}m ${SECS}s${LIMITS}"
