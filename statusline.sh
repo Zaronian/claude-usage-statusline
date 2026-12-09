@@ -25,6 +25,7 @@ MODEL=$(echo "$input" | jq -r '.model.display_name')
 DIR=$(echo "$input" | jq -r '.workspace.current_dir')
 COST=$(echo "$input" | jq -r '.cost.total_cost_usd // 0')
 PCT=$(echo "$input" | jq -r '.context_window.used_percentage // 0' | cut -d. -f1)
+case "$PCT" in ''|*[!0-9]*) PCT=0 ;; esac   # digits only: PCT is used in shell arithmetic below
 DURATION_MS=$(echo "$input" | jq -r '.cost.total_duration_ms // 0')
 
 CYAN='\033[36m'; GREEN='\033[32m'; YELLOW='\033[33m'; RED='\033[31m'; DIM='\033[2m'; RESET='\033[0m'
@@ -37,18 +38,22 @@ elif [ "$PCT" -ge 60 ]; then BAR_COLOR="$YELLOW"
 else BAR_COLOR="$GREEN"; fi
 
 # Tokens beside the percent, e.g. "206K/400K". The window is not in the JSON, so
-# derive it from tokens and percent (rounded to 50K); skip it below 10%, where
-# the rounding is too coarse to trust.
-CTX_TOK=$(echo "$input" | jq -r '(.context_window.current_usage // {}) | ((.input_tokens // 0) + (.cache_creation_input_tokens // 0) + (.cache_read_input_tokens // 0))' 2>/dev/null)
-CTX_TXT=""
-case "$CTX_TOK" in ''|*[!0-9]*) CTX_TOK=0 ;; esac
-if [ "$CTX_TOK" -gt 0 ]; then
-  CTX_TXT=" · $(( (CTX_TOK + 500) / 1000 ))K"
-  if [ "$PCT" -ge 10 ]; then
-    WIN_K=$(( ( (CTX_TOK * 100 / PCT) + 25000 ) / 50000 * 50 ))
-    [ "$WIN_K" -gt 0 ] && CTX_TXT="${CTX_TXT}/${WIN_K}K"
-  fi
-fi
+# derive it from tokens and the unrounded percent. Skip it below 20%, where an
+# integer percent is too coarse; round to 50K (100K for windows over 500K).
+CTX_TXT=$(echo "$input" | jq -r '
+  (.context_window // {}) as $c
+  | (($c.current_usage // {}) | if type == "object" then . else {} end) as $u
+  | ([$u.input_tokens, $u.cache_creation_input_tokens, $u.cache_read_input_tokens]
+     | map(if type == "number" and . > 0 then . else 0 end) | add) as $t
+  | ($c.used_percentage | if type == "number" then . else 0 end) as $p
+  | if $t <= 0 or $t > 1e9 then ""
+    else " · \(($t / 1000) | round)K"
+      + (if $p >= 20 and $p <= 100 then
+           ($t * 100 / $p) as $w
+           | (if $w > 500000 then 100000 else 50000 end) as $g
+           | "/\((($w / $g) | round) * $g / 1000)K"
+         else "" end)
+    end' 2>/dev/null)
 
 FILLED=$((PCT / 10)); EMPTY=$((10 - FILLED))
 BAR=$(printf "%${FILLED}s" | tr ' ' '█')$(printf "%${EMPTY}s" | tr ' ' '░')
