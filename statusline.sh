@@ -26,7 +26,9 @@ DIR=$(echo "$input" | jq -r '.workspace.current_dir')
 COST=$(echo "$input" | jq -r '.cost.total_cost_usd // 0')
 PCT=$(echo "$input" | jq -r '.context_window.used_percentage // 0' | cut -d. -f1)
 case "$PCT" in ''|*[!0-9]*) PCT=0 ;; esac   # digits only: PCT is used in shell arithmetic below
-DURATION_MS=$(echo "$input" | jq -r '.cost.total_duration_ms // 0')
+[ "$PCT" -gt 100 ] && PCT=100
+DURATION_MS=$(echo "$input" | jq -r '.cost.total_duration_ms // 0' | cut -d. -f1)
+case "$DURATION_MS" in ''|*[!0-9]*) DURATION_MS=0 ;; esac
 
 CYAN='\033[36m'; GREEN='\033[32m'; YELLOW='\033[33m'; RED='\033[31m'; DIM='\033[2m'; RESET='\033[0m'
 
@@ -63,6 +65,8 @@ MINS=$((DURATION_MS / 60000)); SECS=$(((DURATION_MS % 60000) / 1000))
 # Account rate limits (5-hour window + weekly), provided by Claude Code in stdin JSON
 FIVE=$(echo "$input" | jq -r '.rate_limits.five_hour.used_percentage // empty' | cut -d. -f1)
 WEEK=$(echo "$input" | jq -r '.rate_limits.seven_day.used_percentage // empty' | cut -d. -f1)
+case "$FIVE" in *[!0-9]*) FIVE="" ;; esac
+case "$WEEK" in *[!0-9]*) WEEK="" ;; esac
 RESET5=$(echo "$input" | jq -r '.rate_limits.five_hour.resets_at // empty')
 RESETW=$(echo "$input" | jq -r '.rate_limits.seven_day.resets_at // empty')
 
