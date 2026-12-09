@@ -25,14 +25,37 @@ MODEL=$(echo "$input" | jq -r '.model.display_name')
 DIR=$(echo "$input" | jq -r '.workspace.current_dir')
 COST=$(echo "$input" | jq -r '.cost.total_cost_usd // 0')
 PCT=$(echo "$input" | jq -r '.context_window.used_percentage // 0' | cut -d. -f1)
-DURATION_MS=$(echo "$input" | jq -r '.cost.total_duration_ms // 0')
+case "$PCT" in ''|*[!0-9]*) PCT=0 ;; esac   # digits only: PCT is used in shell arithmetic below
+case "$PCT" in ????*) PCT=100 ;; esac; [ "$PCT" -gt 100 ] && PCT=100
+DURATION_MS=$(echo "$input" | jq -r '.cost.total_duration_ms // 0' | cut -d. -f1)
+case "$DURATION_MS" in ''|*[!0-9]*|????????????????*) DURATION_MS=0 ;; esac
 
 CYAN='\033[36m'; GREEN='\033[32m'; YELLOW='\033[33m'; RED='\033[31m'; DIM='\033[2m'; RESET='\033[0m'
 
-# Pick bar color based on context usage
-if [ "$PCT" -ge 90 ]; then BAR_COLOR="$RED"
-elif [ "$PCT" -ge 70 ]; then BAR_COLOR="$YELLOW"
+# Pick bar color based on context usage. PCT is a percent of the auto-compact
+# window (Claude Code >= 2.1.336), and compaction runs near 92%, so warn earlier
+# than the limit meters do.
+if [ "$PCT" -ge 80 ]; then BAR_COLOR="$RED"
+elif [ "$PCT" -ge 60 ]; then BAR_COLOR="$YELLOW"
 else BAR_COLOR="$GREEN"; fi
+
+# Tokens beside the percent, e.g. "206K/400K". The window is not in the JSON, so
+# derive it from tokens and the unrounded percent. Skip it below 20%, where an
+# integer percent is too coarse; round to 50K (100K for windows over 500K).
+CTX_TXT=$(echo "$input" | jq -r '
+  (.context_window // {}) as $c
+  | (($c.current_usage // {}) | if type == "object" then . else {} end) as $u
+  | ([$u.input_tokens, $u.cache_creation_input_tokens, $u.cache_read_input_tokens]
+     | map(if type == "number" and . > 0 then . else 0 end) | add) as $t
+  | ($c.used_percentage | if type == "number" then . else 0 end) as $p
+  | if $t <= 0 or $t > 1e9 then ""
+    else " · \(($t / 1000) | round)K"
+      + (if $p >= 20 and $p <= 100 then
+           ($t * 100 / $p) as $w
+           | (if $w > 500000 then 100000 else 50000 end) as $g
+           | "/\((($w / $g) | round) * $g / 1000)K"
+         else "" end)
+    end' 2>/dev/null)
 
 FILLED=$((PCT / 10)); EMPTY=$((10 - FILLED))
 BAR=$(printf "%${FILLED}s" | tr ' ' '█')$(printf "%${EMPTY}s" | tr ' ' '░')
@@ -42,6 +65,8 @@ MINS=$((DURATION_MS / 60000)); SECS=$(((DURATION_MS % 60000) / 1000))
 # Account rate limits (5-hour window + weekly), provided by Claude Code in stdin JSON
 FIVE=$(echo "$input" | jq -r '.rate_limits.five_hour.used_percentage // empty' | cut -d. -f1)
 WEEK=$(echo "$input" | jq -r '.rate_limits.seven_day.used_percentage // empty' | cut -d. -f1)
+case "$FIVE" in *[!0-9]*|????*) FIVE="" ;; esac
+case "$WEEK" in *[!0-9]*|????*) WEEK="" ;; esac
 RESET5=$(echo "$input" | jq -r '.rate_limits.five_hour.resets_at // empty')
 RESETW=$(echo "$input" | jq -r '.rate_limits.seven_day.resets_at // empty')
 
@@ -79,4 +104,4 @@ git -C "$DIR" rev-parse --git-dir > /dev/null 2>&1 && BRANCH=" | 🌿 $(git -C "
 
 echo -e "${CYAN}[$MODEL]${RESET} 📁 ${DIR##*/}$BRANCH"
 COST_FMT=$(printf '$%.2f' "$COST")
-echo -e "${BAR_COLOR}${BAR}${RESET} ${PCT}% | ${YELLOW}${COST_FMT}${RESET} | ⏱️ ${MINS}m ${SECS}s${LIMITS}"
+echo -e "${BAR_COLOR}${BAR}${RESET} ${PCT}%${CTX_TXT} | ${YELLOW}${COST_FMT}${RESET} | ⏱️ ${MINS}m ${SECS}s${LIMITS}"
